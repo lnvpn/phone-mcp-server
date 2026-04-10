@@ -46,7 +46,8 @@ Controls:
 
 ## Configuration
 
-Copy `.env.example` and set real values.
+Create a `.env` file in the project root and set real values.
+The server auto-loads `.env` at startup.
 
 `MCP_CLIENTS_JSON` format:
 
