@@ -17,6 +17,8 @@ Tools mapped 1:1 to your existing API:
 
 ## Security Model
 
+By default, the server runs in `hmac` mode (`MCP_AUTH_MODE=hmac`).
+
 Each request to `/mcp` must include:
 
 - `X-Client-Id`
@@ -44,10 +46,18 @@ Controls:
 - per-client rate limit
 - per-client allowed tool list
 
+If you want a fully open endpoint, set `MCP_AUTH_MODE=open`.
+In open mode, MCP client auth is disabled and requests are accepted without HMAC headers.
+
 ## Configuration
 
 Create a `.env` file in the project root and set real values.
 The server auto-loads `.env` at startup.
+
+Important variables:
+
+- `MCP_AUTH_MODE`: `hmac` or `open`
+- `MCP_CLIENTS_JSON`: required in `hmac` mode
 
 `MCP_CLIENTS_JSON` format:
 

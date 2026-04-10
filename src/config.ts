@@ -15,6 +15,7 @@ export interface ClientConfig {
 }
 
 export interface AppConfig {
+  authMode: "hmac" | "open";
   host: string;
   port: number;
   phoneApiBaseUrl: string;
@@ -62,13 +63,24 @@ function parseClients(): Map<string, ClientConfig> {
   return map;
 }
 
+function parseAuthMode(): "hmac" | "open" {
+  const raw = (process.env.MCP_AUTH_MODE || "hmac").toLowerCase();
+  if (raw === "hmac" || raw === "open") {
+    return raw;
+  }
+  throw new Error("MCP_AUTH_MODE must be 'hmac' or 'open'");
+}
+
 export function loadConfig(): AppConfig {
   const phoneApiBaseUrl = process.env.PHONE_API_BASE_URL;
   if (!phoneApiBaseUrl) {
     throw new Error("PHONE_API_BASE_URL is required");
   }
 
+  const authMode = parseAuthMode();
+
   return {
+    authMode,
     host: process.env.HOST || "127.0.0.1",
     port: parseNumberEnv("PORT", 4100),
     phoneApiBaseUrl,
@@ -76,6 +88,6 @@ export function loadConfig(): AppConfig {
     allowedSkewMs: parseNumberEnv("HMAC_ALLOWED_SKEW_MS", 300000),
     nonceTtlSec: parseNumberEnv("NONCE_TTL_SEC", 600),
     redisUrl: process.env.REDIS_URL,
-    clients: parseClients(),
+    clients: authMode === "hmac" ? parseClients() : new Map(),
   };
 }

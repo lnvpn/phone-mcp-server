@@ -70,17 +70,25 @@ app.get("/healthz", (_req, res) => {
   res.status(200).json({ ok: true });
 });
 
-app.post("/mcp", createHmacMiddleware(config, securityStore), (req, res) => {
-  handleMcpPost(req, res).catch((error) => {
-    console.error("[mcp] unexpected error", error);
+if (config.authMode === "hmac") {
+  app.post("/mcp", createHmacMiddleware(config, securityStore), (req, res) => {
+    handleMcpPost(req, res).catch((error) => {
+      console.error("[mcp] unexpected error", error);
+    });
   });
-});
+} else {
+  app.post("/mcp", (req, res) => {
+    handleMcpPost(req, res).catch((error) => {
+      console.error("[mcp] unexpected error", error);
+    });
+  });
+}
 
 app.get("/mcp", handleMethodNotAllowed);
 app.delete("/mcp", handleMethodNotAllowed);
 
 app.listen(config.port, config.host, () => {
   console.log(
-    `[phone-mcp] listening on http://${config.host}:${config.port} with ${config.clients.size} client(s)`,
+    `[phone-mcp] listening on http://${config.host}:${config.port} authMode=${config.authMode} clients=${config.clients.size}`,
   );
 });
