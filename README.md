@@ -1,103 +1,99 @@
-# Phone MCP Server
+# nadanada MCP
 
-Standalone MCP adapter for `lnvpn-web-app/app/api/v2/phone/*`.
+Purchase-only MCP server and L402 endpoints for agents, running as a
+Cloudflare Worker at `https://mcp.nadanada.me`.
 
-This service is **additive only**: it does not change existing phone API routes or behavior.
+## Security model
 
-## What It Exposes
+- Runs on Cloudflare, fully separate from the Next.js app and the VPS.
+- Talks only to the public API at `https://nadanada.me/api/v2` (`V2_BASE_URL`),
+  with the same rights as any anonymous client. No database URL, no Alby or
+  Stripe keys, no app code.
+- Sells only. There are no tools to list phone numbers, read SMS, look up
+  eSIM or VPN status, renew phone numbers, or read partner data. The phone
+  `userSecret` never passes through it.
+- Stores nothing. Purchase results go straight back to the buying agent.
+  Logs contain only tool name, product, outcome and latency; invocation logs
+  (which would include request headers) are disabled.
+- Its only secret is `L402_ROOT_KEY`, which signs order tokens.
+- Per-IP rate limits: 120 requests/min overall, 10 checkout-creating calls/min.
 
-Tools mapped 1:1 to your existing API:
+## Kill switch
 
-- `phone.purchase.start` -> `POST /api/v2/phone/purchase`
-- `phone.purchase.complete` -> `POST /api/v2/phone/complete`
-- `phone.renew.start` -> `POST /api/v2/phone/renew`
-- `phone.renew.complete` -> `POST /api/v2/phone/renew/complete`
-- `phone.numbers.list` -> `GET /api/v2/phone/numbers`
-- `phone.messages.list` -> `GET /api/v2/phone/messages/{phoneNumber}`
+Fastest first:
 
-## Security Model
+1. Set `MCP_ENABLED` to anything other than `"true"` in `wrangler.jsonc` and
+   `npm run deploy` (or change the variable in the dashboard). `/mcp` and
+   `/l402` return 503.
+2. Remove the `mcp.nadanada.me` custom domain from the Worker.
+3. `npx wrangler delete`.
 
-By default, the server runs in `hmac` mode (`MCP_AUTH_MODE=hmac`).
+## Tools
 
-Each request to `/mcp` must include:
+| Kind | Tools |
+| --- | --- |
+| Catalog | `get_catalog`, `esim_list_destinations`, `esim_search_bundles`, `vpn_list_countries`, `phone_get_info` |
+| Buy | `esim_buy`, `esim_topup`, `nadaworld_buy`, `vpn_buy`, `vpn_extend`, `phone_rent` |
+| Fulfil | `complete_order` |
 
-- `X-Client-Id`
-- `X-Timestamp` (unix ms)
-- `X-Nonce` (UUID recommended)
-- `X-Body-SHA256` (sha256 hex of stable JSON body)
-- `X-Signature` (`v1=<hex_hmac>`)
+Buy tools call the matching v2 purchase route and return a Lightning invoice
+(default) or a Stripe payment link, plus an `orderToken`. After paying, the
+agent calls `complete_order(orderToken, preimage?)`, which calls the matching
+v2 complete route. The resource `nadanada://guide` explains the flow.
 
-Canonical signing string:
+## Order tokens and L402
 
-```text
-{METHOD}\n{PATH}\n{X-Timestamp}\n{X-Nonce}\n{X-Body-SHA256}
-```
+An order token is a v2 macaroon (libmacaroons binary format, implemented on
+Web Crypto in `src/macaroon.ts`) with the L402 identifier layout
+`version | payment hash | token id`. Its caveats sign the product, checkout id,
+payment method, the parameters needed for completion and an expiry. The Worker
+needs no storage, and changing any value, or appending a caveat, invalidates
+the token.
 
-Signature:
+L402 clients use plain HTTP:
 
-```text
-hex(HMAC_SHA256(canonical, client_secret))
-```
+1. `POST /l402/{product}` with the buy tool's JSON body
+   (`esim`, `esim-topup`, `nadaworld`, `vpn`, `vpn-extend`, `phone`).
+2. The response is `402` with `WWW-Authenticate: L402 macaroon="…", invoice="…"`.
+3. Pay the invoice and repeat the request with
+   `Authorization: L402 <macaroon>:<preimage>` to receive the product.
 
-Controls:
+`GET /l402` lists the request schemas. A preimage is checked locally
+(`sha256(preimage) == payment hash`) before the API is called; the API still
+verifies the payment itself.
 
-- timestamp skew protection (`HMAC_ALLOWED_SKEW_MS`)
-- one-time nonce replay protection (Redis recommended)
-- per-client rate limit
-- per-client allowed tool list
+## Development
 
-If you want a fully open endpoint, set `MCP_AUTH_MODE=open`.
-In open mode, MCP client auth is disabled and requests are accepted without HMAC headers.
-
-## Configuration
-
-Create a `.env` file in the project root and set real values.
-The server auto-loads `.env` at startup.
-
-Important variables:
-
-- `MCP_AUTH_MODE`: `hmac` or `open`
-- `MCP_CLIENTS_JSON`: required in `hmac` mode
-
-`MCP_CLIENTS_JSON` format:
-
-```json
-{
-  "agentA": {
-    "secret": "replace-with-long-random-secret",
-    "allowedTools": [
-      "phone.purchase.start",
-      "phone.purchase.complete",
-      "phone.renew.start",
-      "phone.renew.complete",
-      "phone.numbers.list",
-      "phone.messages.list"
-    ],
-    "rateLimitPerMinute": 120
-  }
-}
-```
-
-## Run
+Requires Node 24 (`nvm use`).
 
 ```bash
 npm install
-npm run dev
+cp .dev.vars.example .dev.vars   # then set L402_ROOT_KEY=$(openssl rand -hex 32)
+npm run dev                      # http://127.0.0.1:8787/mcp
+npm test
+npm run check
 ```
 
-Build + production:
+`wrangler dev` calls the real production API, so buy tools create real
+(unpaid) checkouts that expire after 24 hours.
+
+Try it with MCP Inspector:
 
 ```bash
-npm run build
-npm run start
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8787/mcp --transport http --method tools/list
 ```
+
+After changing bindings in `wrangler.jsonc`, run `npm run types`.
 
 ## Deploy
 
-- PM2 config template: `ecosystem.config.cjs`
-- Nginx template: `nginx.phone-mcp.conf.example`
+```bash
+npx wrangler login
+# 1. Delete the old mcp.nadanada.me DNS record (it pointed at the PM2/nginx origin).
+npm run deploy
+openssl rand -hex 32 | npx wrangler secret put L402_ROOT_KEY
+curl https://mcp.nadanada.me/healthz
+```
 
-Suggested edge:
-
-`Cloudflare -> Nginx -> phone-mcp (PM2) -> existing phone API`
-
+Rotating `L402_ROOT_KEY` invalidates outstanding order tokens. Paid orders can
+still be completed through the v2 API with their `checkoutId`.

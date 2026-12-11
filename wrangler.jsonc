@@ -1,0 +1,46 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nadanada-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+
+  // Custom domain replaces the old nginx/PM2 origin. Cloudflare creates the
+  // DNS record; delete the existing mcp.nadanada.me record first.
+  "routes": [{ "pattern": "mcp.nadanada.me", "custom_domain": true }],
+  "workers_dev": false,
+
+  "vars": {
+    // Kill switch: anything other than "true" makes /mcp and /l402 return 503.
+    "MCP_ENABLED": "true",
+    // The only upstream this Worker talks to.
+    "V2_BASE_URL": "https://nadanada.me/api/v2",
+    "ALLOWED_HOSTNAMES": "mcp.nadanada.me"
+  },
+  // Secret (wrangler secret put L402_ROOT_KEY): 32+ random bytes, hex encoded.
+
+  "ratelimits": [
+    {
+      // Every request to /mcp and /l402, per client IP.
+      "name": "REQUEST_LIMITER",
+      "namespace_id": "4101",
+      "simple": { "limit": 120, "period": 60 }
+    },
+    {
+      // Calls that create a checkout (invoice + database row upstream).
+      "name": "PURCHASE_LIMITER",
+      "namespace_id": "4102",
+      "simple": { "limit": 10, "period": 60 }
+    }
+  ],
+
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    // Request headers carry L402 credentials, so only our own metadata-only
+    // console logs are kept.
+    "logs": { "invocation_logs": false },
+    "traces": { "enabled": true }
+  }
+}

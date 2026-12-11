@@ -1,7 +1,8 @@
-.env.example
-.env
 node_modules
 dist
+.wrangler
+.dev.vars
+.env
 .cursor
 .DS_Store
 .cursorignore

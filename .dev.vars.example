@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+L402_ROOT_KEY=replace-with-output-of-openssl-rand-hex-32
+# wrangler dev rewrites Host to the route hostname, so keep mcp.nadanada.me here.
+ALLOWED_HOSTNAMES=mcp.nadanada.me,localhost,127.0.0.1
